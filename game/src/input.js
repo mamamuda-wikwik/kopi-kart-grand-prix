@@ -1,66 +1,82 @@
-// Keyboard and mouse input, normalised into one small state object.
-// Arrows / WASD drive, Shift or X drifts, Space / E / click uses the
-// item, the mouse steers while held, P pauses, M mutes, Enter confirms.
+// Keyboard and mouse, folded into one small state object the race
+// logic polls each frame. Arrows/WASD drive, Shift or X drifts,
+// Space/E/click spends the item, holding the mouse steers toward it
+// and accelerates. P pauses, M mutes, R restarts, Enter confirms.
 
-export class Input {
-  constructor(canvas) {
-    this.keys = new Set();
-    this.pressed = new Set();
-    this.mouseX = 0.5;       // 0..1 across the canvas
-    this.mouseDown = false;
-    this.mouseClicked = false;
-    this.canvas = canvas;
+export function makeInput(canvas) {
+  const state = {
+    left: false, right: false, up: false, down: false,
+    drift: false, itemPressed: false,
+    pausePressed: false, mutePressed: false,
+    restartPressed: false, confirmPressed: false,
+    mouseHeld: false, mouseX: 0.5, // 0..1 across the canvas
+    anyPressed: false,
+  };
 
-    window.addEventListener("keydown", (e) => {
-      const k = e.key.toLowerCase();
-      if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) e.preventDefault();
-      if (!e.repeat) this.pressed.add(k);
-      this.keys.add(k);
-    });
-    window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
-    window.addEventListener("blur", () => { this.keys.clear(); this.mouseDown = false; });
+  const KEYMAP = {
+    ArrowLeft: "left", KeyA: "left",
+    ArrowRight: "right", KeyD: "right",
+    ArrowUp: "up", KeyW: "up",
+    ArrowDown: "down", KeyS: "down",
+    ShiftLeft: "drift", ShiftRight: "drift", KeyX: "drift",
+  };
 
-    canvas.addEventListener("mousemove", (e) => {
-      const r = canvas.getBoundingClientRect();
-      this.mouseX = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-    });
-    canvas.addEventListener("mousedown", (e) => {
-      this.mouseDown = true;
-      this.mouseClicked = true;
-      const r = canvas.getBoundingClientRect();
-      this.mouseX = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-    });
-    window.addEventListener("mouseup", () => { this.mouseDown = false; });
-  }
+  window.addEventListener("keydown", (ev) => {
+    if (ev.repeat) return;
+    state.anyPressed = true;
+    const mapped = KEYMAP[ev.code];
+    if (mapped) { state[mapped] = true; ev.preventDefault(); }
+    if (ev.code === "Space" || ev.code === "KeyE") { state.itemPressed = true; ev.preventDefault(); }
+    if (ev.code === "KeyP" || ev.code === "Escape") state.pausePressed = true;
+    if (ev.code === "KeyM") state.mutePressed = true;
+    if (ev.code === "KeyR") state.restartPressed = true;
+    if (ev.code === "Enter") state.confirmPressed = true;
+  });
 
-  down(...names) {
-    return names.some((n) => this.keys.has(n));
-  }
+  window.addEventListener("keyup", (ev) => {
+    const mapped = KEYMAP[ev.code];
+    if (mapped) state[mapped] = false;
+  });
 
-  wasPressed(...names) {
-    return names.some((n) => this.pressed.has(n));
-  }
+  const trackMouse = (ev) => {
+    const rect = canvas.getBoundingClientRect();
+    state.mouseX = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+  };
 
-  // -1 (full left) .. 1 (full right); held mouse steers toward its side.
-  steer() {
-    let s = 0;
-    if (this.down("arrowleft", "a")) s -= 1;
-    if (this.down("arrowright", "d")) s += 1;
-    if (s === 0 && this.mouseDown) s = (this.mouseX - 0.5) * 2.4;
-    return Math.max(-1, Math.min(1, s));
-  }
+  canvas.addEventListener("pointerdown", (ev) => {
+    state.anyPressed = true;
+    state.mouseHeld = true;
+    trackMouse(ev);
+    // A quick click spends the item; holding steers. Both can be true:
+    // the race logic consumes itemPressed once, steering continues.
+    state.itemPressed = true;
+    state.confirmPressed = true;
+  });
+  canvas.addEventListener("pointermove", trackMouse);
+  window.addEventListener("pointerup", () => { state.mouseHeld = false; });
 
-  get throttle() { return this.down("arrowup", "w") || this.mouseDown; }
-  get brake() { return this.down("arrowdown", "s"); }
-  get drifting() { return this.down("shift", "x", "k"); }
-  get itemPressed() { return this.wasPressed(" ", "e", "j") || this.mouseClicked; }
-  get confirmPressed() { return this.wasPressed("enter", " ") || this.mouseClicked; }
-  get pausePressed() { return this.wasPressed("p", "escape"); }
-  get mutePressed() { return this.wasPressed("m"); }
-  get restartPressed() { return this.wasPressed("r"); }
+  // Steering axis for this frame: keyboard wins, mouse fills in.
+  state.steerAxis = () => {
+    if (state.left && !state.right) return -1;
+    if (state.right && !state.left) return 1;
+    if (state.mouseHeld) {
+      const off = (state.mouseX - 0.5) * 2;
+      return Math.abs(off) < 0.08 ? 0 : Math.max(-1, Math.min(1, off * 1.6));
+    }
+    return 0;
+  };
 
-  endFrame() {
-    this.pressed.clear();
-    this.mouseClicked = false;
-  }
+  state.throttleOn = () => state.up || state.mouseHeld;
+
+  // One-shot flags are cleared by the main loop after each frame.
+  state.clearPulses = () => {
+    state.itemPressed = false;
+    state.pausePressed = false;
+    state.mutePressed = false;
+    state.restartPressed = false;
+    state.confirmPressed = false;
+    state.anyPressed = false;
+  };
+
+  return state;
 }
