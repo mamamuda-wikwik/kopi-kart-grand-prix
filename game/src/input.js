@@ -1,82 +1,35 @@
-// Keyboard and mouse, folded into one small state object the race
-// logic polls each frame. Arrows/WASD drive, Shift or X drifts,
-// Space/E/click spends the item, holding the mouse steers toward it
-// and accelerates. P pauses, M mutes, R restarts, Enter confirms.
-
-export function makeInput(canvas) {
-  const state = {
-    left: false, right: false, up: false, down: false,
-    drift: false, itemPressed: false,
-    pausePressed: false, mutePressed: false,
-    restartPressed: false, confirmPressed: false,
-    mouseHeld: false, mouseX: 0.5, // 0..1 across the canvas
-    anyPressed: false,
-  };
-
-  const KEYMAP = {
-    ArrowLeft: "left", KeyA: "left",
-    ArrowRight: "right", KeyD: "right",
-    ArrowUp: "up", KeyW: "up",
-    ArrowDown: "down", KeyS: "down",
-    ShiftLeft: "drift", ShiftRight: "drift", KeyX: "drift",
-  };
-
-  window.addEventListener("keydown", (ev) => {
-    if (ev.repeat) return;
-    state.anyPressed = true;
-    const mapped = KEYMAP[ev.code];
-    if (mapped) { state[mapped] = true; ev.preventDefault(); }
-    if (ev.code === "Space" || ev.code === "KeyE") { state.itemPressed = true; ev.preventDefault(); }
-    if (ev.code === "KeyP" || ev.code === "Escape") state.pausePressed = true;
-    if (ev.code === "KeyM") state.mutePressed = true;
-    if (ev.code === "KeyR") state.restartPressed = true;
-    if (ev.code === "Enter") state.confirmPressed = true;
+"use strict";
+// Keyboard + mouse input state.
+window.KopiInput = (() => {
+  const keys = {};
+  const mouse = { x: 0.5, down: false, clicked: false, active: false };
+  const pressed = {};
+  addEventListener("keydown", (e) => {
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
+    if (!keys[e.code]) pressed[e.code] = true;
+    keys[e.code] = true;
   });
-
-  window.addEventListener("keyup", (ev) => {
-    const mapped = KEYMAP[ev.code];
-    if (mapped) state[mapped] = false;
-  });
-
-  const trackMouse = (ev) => {
-    const rect = canvas.getBoundingClientRect();
-    state.mouseX = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+  addEventListener("keyup", (e) => { keys[e.code] = false; });
+  function bind(canvas) {
+    canvas.addEventListener("mousemove", (e) => {
+      const r = canvas.getBoundingClientRect();
+      mouse.x = (e.clientX - r.left) / r.width; mouse.active = true;
+    });
+    canvas.addEventListener("mousedown", () => { mouse.down = true; mouse.clicked = true; mouse.active = true; });
+    addEventListener("mouseup", () => { mouse.down = false; });
+    canvas.addEventListener("touchstart", (e) => { mouse.down = true; mouse.clicked = true; mouse.active = true; const t = e.touches[0], r = canvas.getBoundingClientRect(); mouse.x = (t.clientX - r.left) / r.width; }, { passive: true });
+    canvas.addEventListener("touchmove", (e) => { const t = e.touches[0], r = canvas.getBoundingClientRect(); mouse.x = (t.clientX - r.left) / r.width; }, { passive: true });
+    canvas.addEventListener("touchend", () => { mouse.down = false; });
+  }
+  return {
+    bind, mouse,
+    get steer() { return (keys.ArrowLeft || keys.KeyA ? -1 : 0) + (keys.ArrowRight || keys.KeyD ? 1 : 0); },
+    get gas() { return !!(keys.ArrowUp || keys.KeyW); },
+    get brake() { return !!(keys.ArrowDown || keys.KeyS); },
+    get drift() { return !!(keys.ShiftLeft || keys.ShiftRight); },
+    get anyKey() { return Object.values(keys).some(Boolean); },
+    take(code) { const v = !!pressed[code]; pressed[code] = false; return v; },
+    takeClick() { const v = mouse.clicked; mouse.clicked = false; return v; },
+    clearFrame() { for (const k in pressed) pressed[k] = false; mouse.clicked = false; },
   };
-
-  canvas.addEventListener("pointerdown", (ev) => {
-    state.anyPressed = true;
-    state.mouseHeld = true;
-    trackMouse(ev);
-    // A quick click spends the item; holding steers. Both can be true:
-    // the race logic consumes itemPressed once, steering continues.
-    state.itemPressed = true;
-    state.confirmPressed = true;
-  });
-  canvas.addEventListener("pointermove", trackMouse);
-  window.addEventListener("pointerup", () => { state.mouseHeld = false; });
-
-  // Steering axis for this frame: keyboard wins, mouse fills in.
-  state.steerAxis = () => {
-    if (state.left && !state.right) return -1;
-    if (state.right && !state.left) return 1;
-    if (state.mouseHeld) {
-      const off = (state.mouseX - 0.5) * 2;
-      return Math.abs(off) < 0.08 ? 0 : Math.max(-1, Math.min(1, off * 1.6));
-    }
-    return 0;
-  };
-
-  state.throttleOn = () => state.up || state.mouseHeld;
-
-  // One-shot flags are cleared by the main loop after each frame.
-  state.clearPulses = () => {
-    state.itemPressed = false;
-    state.pausePressed = false;
-    state.mutePressed = false;
-    state.restartPressed = false;
-    state.confirmPressed = false;
-    state.anyPressed = false;
-  };
-
-  return state;
-}
+})();
