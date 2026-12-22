@@ -1,185 +1,173 @@
-// Highland coffee-country circuit: a closed loop of road segments.
-// Each segment carries its curve, height, roadside scenery, item boxes
-// and boost pads so the renderer and the race logic read one truth.
+// The Highland Loop: a closed pseudo-3D circuit through coffee country.
+// The track is a ring of short road segments. Each segment knows its
+// curve, its height at both ends, what grows beside it, and whether it
+// carries item crates or a boost pad — one source of truth shared by
+// the renderer and the race logic.
 
-export const SEG_LEN = 200;          // world units per segment
-export const RUMBLE = 3;             // segments per red/white rumble band
-export const ROAD_W = 2100;          // half-width of the asphalt
-export const LANES = 3;
-export const TOTAL_LAPS = 3;
+export const SEG_LEN = 200; // world units per segment
+export const ROAD_W = 2050; // half-width of the asphalt
+export const RUMBLE_EVERY = 3; // segments per red/white rumble band
 
-const LENGTH = { short: 28, medium: 52, long: 84 };
-const CURVE = { easy: 2, medium: 4, hard: 6 };
-const HILL = { low: 18, medium: 42, high: 74 };
-
-// The lap, told as a drive: start straight past the drying racks, a
-// sweeping right through the coffee terraces, the volcano hairpin, the
-// bamboo S-bends, the roastery straight with its shortcut of boost pads,
-// then the long climb home to the finish arch.
-const COURSE = [
-  { n: LENGTH.long,   curve: 0,            hill: 0 },
-  { n: LENGTH.medium, curve: CURVE.easy,   hill: HILL.low },
-  { n: LENGTH.long,   curve: CURVE.medium, hill: HILL.medium },
-  { n: LENGTH.short,  curve: 0,            hill: -HILL.low },
-  { n: LENGTH.medium, curve: -CURVE.hard,  hill: HILL.low },
-  { n: LENGTH.short,  curve: -CURVE.easy,  hill: 0 },
-  { n: LENGTH.long,   curve: 0,            hill: HILL.high },
-  { n: LENGTH.medium, curve: CURVE.hard,   hill: -HILL.medium },
-  { n: LENGTH.short,  curve: CURVE.easy,   hill: 0 },
-  { n: LENGTH.medium, curve: -CURVE.medium, hill: HILL.low },
-  { n: LENGTH.long,   curve: -CURVE.easy,  hill: -HILL.high },
-  { n: LENGTH.short,  curve: 0,            hill: 0 },
-  { n: LENGTH.medium, curve: CURVE.medium, hill: HILL.medium },
-  { n: LENGTH.medium, curve: -CURVE.hard,  hill: -HILL.low },
-  { n: LENGTH.long,   curve: CURVE.easy,   hill: HILL.low },
-  { n: LENGTH.short,  curve: 0,            hill: -HILL.medium },
-  { n: LENGTH.medium, curve: -CURVE.medium, hill: 0 },
-  { n: LENGTH.long,   curve: 0,            hill: 0 },
-];
-
-const SCENERY_KINDS = [
-  "coffeeTree", "coffeeTree", "banana", "pine", "signpost",
-  "coffeeTree", "rock", "lantern", "banana", "pine",
-];
-
-// Small deterministic generator so every load grows the same hillside.
-function seeded(seed) {
-  let s = seed >>> 0;
+// Tiny deterministic generator so scenery is identical on every load
+// (and in every screenshot) without storing a giant table.
+function seededRandom(seed) {
+  let state = seed >>> 0;
   return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
   };
 }
 
-function easeInOut(a, b, t) {
-  return a + (b - a) * (-Math.cos(t * Math.PI) / 2 + 0.5);
-}
+// [enter, hold, leave, curve, climb] — eased in/out like a real circuit
+// designer would lay out corners and hills.
+const LAYOUT = [
+  [26, 26, 26, 0, 0], // start straight under the arch
+  [30, 30, 30, 1.6, 14], // gentle right, climbing past the terraces
+  [24, 24, 24, 0, -10], // breather straight, dropping
+  [34, 34, 34, -2.6, 6], // long left sweeper
+  [22, 22, 22, 0, 22], // steep climb to the ridge
+  [28, 28, 28, 3.4, -4], // tight right hairpin-ish bend
+  [26, 26, 26, -1.2, -18], // falling left
+  [20, 20, 20, 0, 0], // village straight, crates here
+  [36, 36, 36, 2.2, 10], // fast right through the plantation
+  [24, 24, 24, -3.8, 0], // hardest left on the loop
+  [28, 28, 28, 0, -14], // downhill run
+  [30, 30, 30, 1.1, 4], // last kink back to the arch
+];
+
+const SCENERY = ["coffee", "coffee", "banana", "pine", "sign", "hut", "rock", "lamp"];
 
 export function buildTrack() {
   const segments = [];
-  const rand = seeded(20261222);
-  let y = 0;
+  const rand = seededRandom(20261223);
+  let height = 0;
 
-  const push = (curve, y1, y2) => {
-    const i = segments.length;
+  const pushSegment = (curve, y) => {
+    const n = segments.length;
     segments.push({
-      index: i,
+      index: n,
       curve,
-      p1: { world: { x: 0, y: y1, z: i * SEG_LEN }, camera: {}, screen: {} },
-      p2: { world: { x: 0, y: y2, z: (i + 1) * SEG_LEN }, camera: {}, screen: {} },
+      band: Math.floor(n / RUMBLE_EVERY) % 2,
+      p1: { world: { x: 0, y: height, z: n * SEG_LEN }, cam: {}, scr: {} },
+      p2: { world: { x: 0, y, z: (n + 1) * SEG_LEN }, cam: {}, scr: {} },
       sprites: [],
-      karts: [],
-      itemBox: null,
-      boostPad: null,
+      crates: [],
+      pads: [],
+      arch: false,
+      startLine: false,
       fog: 0,
-      color: Math.floor(i / RUMBLE) % 2 === 0 ? "light" : "dark",
+      clip: 0,
+      looped: false,
     });
+    height = y;
   };
 
-  for (const leg of COURSE) {
-    const startY = y;
-    const endY = y + leg.hill * SEG_LEN * 0.55;
-    const enter = Math.floor(leg.n * 0.3);
-    const leave = Math.floor(leg.n * 0.3);
-    const hold = leg.n - enter - leave;
-    for (let n = 0; n < enter; n++) {
-      const t = n / enter;
-      push(easeInOut(0, leg.curve, t), easeInOut(startY, endY, n / leg.n), easeInOut(startY, endY, (n + 1) / leg.n));
+  const addRoad = (enter, hold, leave, curve, climb) => {
+    const startY = height;
+    const endY = startY + climb * SEG_LEN * 0.55;
+    const total = enter + hold + leave;
+    for (let i = 0; i < enter; i++) {
+      const t = i / enter;
+      pushSegment(curve * t * t, startY + (endY - startY) * (i / total));
     }
-    for (let n = 0; n < hold; n++) {
-      const k = enter + n;
-      push(leg.curve, easeInOut(startY, endY, k / leg.n), easeInOut(startY, endY, (k + 1) / leg.n));
+    for (let i = 0; i < hold; i++) {
+      pushSegment(curve, startY + (endY - startY) * ((enter + i) / total));
     }
-    for (let n = 0; n < leave; n++) {
-      const k = enter + hold + n;
-      push(easeInOut(leg.curve, 0, n / leave), easeInOut(startY, endY, k / leg.n), easeInOut(startY, endY, (k + 1) / leg.n));
+    for (let i = 0; i < leave; i++) {
+      const t = 1 - i / leave;
+      pushSegment(curve * t * t, startY + (endY - startY) * ((enter + hold + i) / total));
     }
-    y = endY;
+  };
+
+  for (const [enter, hold, leave, curve, climb] of LAYOUT) {
+    addRoad(enter, hold, leave, curve, climb);
   }
 
-  // Close the loop smoothly back to the start height.
+  // Close the loop vertically: ease the last stretch back to height 0 so
+  // the wrap from final segment to first has no cliff.
   const tail = 40;
-  for (let n = 0; n < tail; n++) {
-    push(0, easeInOut(y, 0, n / tail), easeInOut(y, 0, (n + 1) / tail));
+  for (let i = 0; i < tail; i++) {
+    const seg = segments[segments.length - tail + i];
+    const t = (i + 1) / tail;
+    seg.p2.world.y *= 1 - t * t;
+    if (i + 1 < tail) segments[segments.length - tail + i + 1].p1.world.y = seg.p2.world.y;
   }
+  segments[segments.length - 1].p2.world.y = 0;
 
-  const total = segments.length;
-  const trackLength = total * SEG_LEN;
+  const count = segments.length;
 
-  // Roadside dressing: coffee rows, bananas, pines, lanterns, rocks.
-  for (let i = 8; i < total; i++) {
+  // Roadside dressing, denser on straights, sparse in the fast bends.
+  for (let i = 0; i < count; i++) {
     const seg = segments[i];
-    if (i % 2 === 0) {
-      const kind = SCENERY_KINDS[Math.floor(rand() * SCENERY_KINDS.length)];
-      seg.sprites.push({ kind, offset: -(1.6 + rand() * 2.6), scale: 0.8 + rand() * 0.7 });
+    if (i < 8) continue; // keep the grid clear
+    const density = Math.abs(seg.curve) > 3 ? 0.45 : 0.8;
+    for (const side of [-1, 1]) {
+      if (rand() < density) {
+        seg.sprites.push({
+          kind: SCENERY[Math.floor(rand() * SCENERY.length)],
+          offset: side * (1.7 + rand() * 2.6),
+          scale: 0.8 + rand() * 0.7,
+          variant: Math.floor(rand() * 4),
+        });
+      }
     }
-    if (i % 3 === 1) {
-      const kind = SCENERY_KINDS[Math.floor(rand() * SCENERY_KINDS.length)];
-      seg.sprites.push({ kind, offset: 1.6 + rand() * 2.6, scale: 0.8 + rand() * 0.7 });
-    }
-    if (i % 47 === 0) seg.sprites.push({ kind: "banner", offset: -1.25, scale: 1 });
-    if (i % 47 === 23) seg.sprites.push({ kind: "banner", offset: 1.25, scale: 1 });
-  }
-
-  // Start/finish gantry dressing on the first segments.
-  segments[2].sprites.push({ kind: "arch", offset: 0, scale: 1 });
-  segments[0].color = "start";
-  segments[1].color = "start";
-
-  // Item boxes: floating crates in rows of three, respawning after use.
-  const itemRows = [70, 150, 235, 330, 430, 545, 655, 770, 880, 990];
-  for (const at of itemRows) {
-    for (const lane of [-0.55, 0, 0.55]) {
-      const seg = segments[at % total];
-      if (!seg.itemBox) seg.itemBox = { lanes: [], respawn: 0 };
-      seg.itemBox.lanes.push({ offset: lane, taken: 0 });
+    if (i % 17 === 0) {
+      seg.sprites.push({ kind: "banner", offset: i % 34 === 0 ? -2.1 : 2.1, scale: 1, variant: i % 3 });
     }
   }
 
-  // Boost pads: glowing chevrons, a tempting line through the fast bits.
-  const padRuns = [[118, 0.4], [286, -0.4], [402, 0], [512, 0.45], [700, -0.45], [838, 0.3], [955, 0]];
-  for (const [at, lane] of padRuns) {
-    for (let k = 0; k < 4; k++) segments[(at + k) % total].boostPad = lane;
+  // Item crate rows: five across the road at four points on the lap.
+  for (const frac of [0.16, 0.42, 0.66, 0.88]) {
+    const seg = segments[Math.floor(count * frac)];
+    for (const laneX of [-0.72, -0.36, 0, 0.36, 0.72]) {
+      seg.crates.push({ x: laneX, taken: 0, spin: rand() * Math.PI * 2 });
+    }
   }
 
-  // Minimap outline: integrate heading from the curves into a closed loop.
-  const outline = [];
-  let heading = -Math.PI / 2;
-  let mx = 0, mz = 0;
-  for (const seg of segments) {
-    heading += seg.curve * 0.014;
-    mx += Math.cos(heading);
-    mz += Math.sin(heading);
-    outline.push({ x: mx, y: mz });
-  }
-  // Blend the tail back to the origin so the loop reads closed.
-  const last = outline[outline.length - 1];
-  for (let i = 0; i < outline.length; i++) {
-    const t = i / outline.length;
-    outline[i].x -= last.x * t;
-    outline[i].y -= last.y * t;
-  }
-  let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-  for (const p of outline) {
-    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
-    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  // Boost pads sit on corner exits where the fast line wants to be.
+  for (const frac of [0.09, 0.3, 0.55, 0.78, 0.96]) {
+    const seg = segments[Math.floor(count * frac)];
+    seg.pads.push({ x: frac < 0.5 ? -0.45 : 0.45 });
+    segments[(seg.index + 1) % count].pads.push({ x: frac < 0.5 ? -0.45 : 0.45 });
   }
 
-  return { segments, trackLength, outline, bounds: { minX, maxX, minY, maxY } };
+  segments[2].arch = true;
+  segments[3].startLine = true;
+  segments[4].startLine = true;
+
+  return { segments, count, length: count * SEG_LEN };
 }
 
 export function segmentAt(track, z) {
-  const n = track.segments.length;
-  const idx = Math.floor(z / SEG_LEN) % n;
-  return track.segments[(idx + n) % n];
+  const wrapped = ((z % track.length) + track.length) % track.length;
+  return track.segments[Math.floor(wrapped / SEG_LEN) % track.count];
 }
 
-export function wrapZ(track, z) {
-  const L = track.trackLength;
-  return ((z % L) + L) % L;
-}
-
-// How far along the whole race a kart is: lap first, then track position.
-export function raceDistance(track, kart) {
-  return kart.lap * track.trackLength + wrapZ(track, kart.z);
+// A top-down outline for the minimap, integrated from segment curves.
+// The loop does not close perfectly in plan view, so the points are
+// recentred and scaled into a unit box; it reads as the circuit shape.
+export function minimapOutline(track) {
+  let heading = -Math.PI / 2;
+  let x = 0;
+  let y = 0;
+  const pts = [];
+  for (const seg of track.segments) {
+    heading += seg.curve * 0.0105;
+    x += Math.cos(heading);
+    y += Math.sin(heading);
+    pts.push({ x, y });
+  }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  }
+  // Stretch each axis to fill the minimap box: the plan-view loop is
+  // long and narrow, and a faithful aspect would waste the panel.
+  const spanX = (maxX - minX) || 1;
+  const spanY = (maxY - minY) || 1;
+  return pts.map((p) => ({
+    x: 0.06 + 0.88 * ((p.x - minX) / spanX),
+    y: 0.06 + 0.88 * ((p.y - minY) / spanY),
+  }));
 }
