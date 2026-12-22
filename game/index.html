@@ -1,16 +1,20 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kopi Kart Grand Prix — Highland Coffee Kart Racing</title>
+<meta name="description" content="Pseudo-3D kart racer: 8 karts, 3 laps, drift mini-turbo and item crates.">
+<title>Kopi Kart Grand Prix</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main id="stage">
-  <canvas id="screen" width="1280" height="720" aria-label="Kopi Kart Grand Prix racing game"></canvas>
-  <p id="hint">Drive: WASD / arrows or hold mouse &nbsp;·&nbsp; Drift: Shift &nbsp;·&nbsp; Item: Space / click &nbsp;·&nbsp; Pause: P</p>
+<main id="wrap">
+  <canvas id="game" width="1280" height="720" aria-label="Kopi Kart Grand Prix"></canvas>
+  <p id="hint">Arrows/WASD drive &middot; Shift drift &middot; Space item &middot; P pause &middot; Mouse steer, hold accelerate, click item</p>
 </main>
-<script type="module" src="src/main.js"></script>
+<script src="src/audio.js"></script>
+<script src="src/track.js"></script>
+<script src="src/input.js"></script>
+<script src="src/game.js"></script>
 </body>
 </html>
