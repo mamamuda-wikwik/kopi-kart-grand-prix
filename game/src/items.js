@@ -1,111 +1,66 @@
-// Item-box roulette and effects. Trailing racers draw stronger help,
-// leaders draw defence: comebacks are the whole point of the crates.
+// Item crates and what falls out of them. The roulette is weighted by
+// race position: leaders draw defence, the trailing pack draws the
+// heavy artillery, so a race is never decided on lap one.
 
 export const ITEMS = {
-  espresso: { label: "ESPRESSO SHOT", icon: "cup",    color: "#ff9f1c", blurb: "Instant boost" },
-  triple:   { label: "TRIPLE SHOT",   icon: "cups",   color: "#ffbf69", blurb: "Three boosts in a row" },
-  shield:   { label: "BAMBOO SHIELD", icon: "shield", color: "#2ec4b6", blurb: "Blocks one hit" },
-  bean:     { label: "ROAST BEAN",    icon: "bean",   color: "#9c6644", blurb: "Homing bean at the kart ahead" },
-  slick:    { label: "COFFEE SLICK",  icon: "slick",  color: "#5a189a", blurb: "Drop a spin-out puddle" },
-  rocket:   { label: "ROCKET ROAST",  icon: "rocket", color: "#ef476f", blurb: "Blast past the pack" },
+  espresso: { label: "ESPRESSO", glyph: "☕", colour: "#b5651d", blurb: "instant boost" },
+  triple: { label: "TRIPLE SHOT", glyph: "☕☕☕", colour: "#8a4b12", blurb: "three boosts in a row" },
+  shield: { label: "BAMBOO SHIELD", glyph: "🛡", colour: "#4c956c", blurb: "blocks one hit" },
+  bean: { label: "ROAST BEAN", glyph: "●", colour: "#6f1d1b", blurb: "homing bean, spins a rival" },
+  slick: { label: "COFFEE SLICK", glyph: "◍", colour: "#3b2314", blurb: "drop a slippery puddle" },
+  rocket: { label: "ROCKET ROAST", glyph: "🚀", colour: "#d94f70", blurb: "huge boost, auto-steer" },
 };
 
-const TABLE = [
-  // [item, weight when leading, weight when last]
-  ["espresso", 30, 18],
-  ["shield", 26, 10],
-  ["bean", 24, 22],
-  ["slick", 20, 6],
-  ["triple", 0, 24],
-  ["rocket", 0, 20],
+// Weight tables by place band: [espresso, triple, shield, bean, slick, rocket]
+const KEYS = ["espresso", "triple", "shield", "bean", "slick", "rocket"];
+const WEIGHTS = [
+  [18, 4, 34, 16, 26, 0], // 1st: mostly defence
+  [26, 10, 22, 24, 16, 2], // 2nd-3rd
+  [24, 18, 12, 28, 8, 10], // midfield
+  [16, 22, 6, 24, 2, 30], // trailing: comebacks live here
 ];
 
-export function rollItem(place, fieldSize, rand = Math.random) {
-  const t = fieldSize <= 1 ? 0 : (place - 1) / (fieldSize - 1);
-  let total = 0;
-  const weights = TABLE.map(([id, lead, last]) => {
-    const w = lead + (last - lead) * t;
-    total += w;
-    return [id, w];
-  });
+export function rollItem(place, rand = Math.random) {
+  const band = place <= 1 ? 0 : place <= 3 ? 1 : place <= 5 ? 2 : 3;
+  const weights = WEIGHTS[band];
+  const total = weights.reduce((a, b) => a + b, 0);
   let pick = rand() * total;
-  for (const [id, w] of weights) {
-    pick -= w;
-    if (pick <= 0) return id;
+  for (let i = 0; i < KEYS.length; i++) {
+    pick -= weights[i];
+    if (pick <= 0) return KEYS[i];
   }
   return "espresso";
 }
 
-// Projectiles and dropped hazards live in world space on the track.
-export function makeProjectile(owner, target) {
-  return {
-    kind: "bean",
+// Projectiles and puddles currently live on the circuit.
+export function makeHazards() {
+  return { beans: [], slicks: [] };
+}
+
+// A bean homes toward the nearest racer ahead of its owner.
+export function launchBean(hazards, owner, trackLength) {
+  hazards.beans.push({
     owner,
-    target,
+    z: owner.z + 300,
+    lap: owner.lap,
     x: owner.x,
-    z: owner.z + 500,
-    speed: 15500,
+    speed: 1.55, // multiple of top speed
     life: 6,
-  };
+    trackLength,
+  });
 }
 
-export function makeSlick(owner) {
-  return { kind: "slick", owner, x: owner.x, z: owner.z - 700, life: 25, armed: 1.2 };
+export function dropSlick(hazards, owner) {
+  hazards.slicks.push({ z: owner.z - 260, lap: owner.lap, x: owner.x, life: 25 });
 }
 
-// Apply a held item. Returns a short event string for the HUD ticker,
-// or null when the item needs a second press (triple shot charges).
-export function useItem(kart, ctx) {
-  const id = kart.item;
-  if (!id) return null;
-  if (id === "triple" && kart.tripleLeft > 0) {
-    kart.tripleLeft -= 1;
-    kart.boost = Math.max(kart.boost, 1.1);
-    if (kart.tripleLeft === 0) kart.item = null;
-    return "TRIPLE SHOT!";
+// Spin a racer out unless their bamboo shield eats the hit.
+// Returns "shielded" | "spun" so the caller can play the right sound.
+export function applyHit(racer) {
+  if (racer.shieldTime > 0) {
+    racer.shieldTime = 0;
+    return "shielded";
   }
-  kart.item = null;
-  switch (id) {
-    case "espresso":
-      kart.boost = Math.max(kart.boost, 1.6);
-      return "ESPRESSO BOOST!";
-    case "triple":
-      kart.tripleLeft = 2;
-      kart.item = "triple";
-      kart.boost = Math.max(kart.boost, 1.1);
-      return "TRIPLE SHOT!";
-    case "shield":
-      kart.shield = 9;
-      return "SHIELD UP!";
-    case "bean": {
-      const target = ctx.kartAhead(kart);
-      if (target) ctx.projectiles.push(makeProjectile(kart, target));
-      else kart.boost = Math.max(kart.boost, 0.8);
-      return "ROAST BEAN AWAY!";
-    }
-    case "slick":
-      ctx.hazards.push(makeSlick(kart));
-      return "SLICK DROPPED!";
-    case "rocket":
-      kart.boost = Math.max(kart.boost, 3.4);
-      kart.rocket = 3.4;
-      return "ROCKET ROAST!";
-    default:
-      return null;
-  }
-}
-
-// A hit spins the kart once, unless a shield eats it. Rocket karts
-// shrug hits off while they burn.
-export function applyHit(kart) {
-  if (kart.rocket > 0) return "shrugged";
-  if (kart.shield > 0) {
-    kart.shield = 0;
-    return "blocked";
-  }
-  if (kart.spin > 0) return "already";
-  kart.spin = 1.15;
-  kart.speed *= 0.25;
-  kart.boost = 0;
+  if (racer.spinTime <= 0) racer.spinTime = 1.6;
   return "spun";
 }
