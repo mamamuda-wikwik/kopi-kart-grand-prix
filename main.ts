@@ -1,9 +1,13 @@
-// Kopi Kart Grand Prix — make.fun hand-in entrypoint.
-// Copies game/ and screenshots/ into the output directory and writes
-// dossier.json with the kit library, byte for byte as the gate rebuilds
-// it. Runs on Node 22 with the standard library only, twice identically.
-// The game itself: 8 karts, 3 laps, item crates, drift turbos, boost
-// pads and a finish arch, drawn and sounded entirely in code.
+// Kopi Kart Grand Prix — hand-in entrypoint for the make.fun kart bounty.
+//
+// Running `node main.ts` stages the playable game and its screenshots
+// into the output folder, then asks the vendored kit library to build
+// dossier.json from exactly what was staged. Node standard library only,
+// no install step, and two runs in a row produce identical bytes.
+//
+// The game staged here: eight karts, three laps around a highland coffee
+// circuit, item crates, drift turbos, boost pads and a finish arch —
+// every sprite drawn in code, every sound synthesised in the browser.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,39 +15,46 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildDossier } from "./vendor/makefun-game.ts";
 
-const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = dirname(fileURLToPath(import.meta.url));
 
-// The grader mounts a writable /output; outside it, MAKEFUN_OUTPUT_DIR
-// stands in. The last-resort fallback is the OS temp dir, which is
-// writable even when the working directory is "/" and read-only.
-function outputDir(): string {
-  const fromEnv = process.env.MAKEFUN_OUTPUT_DIR;
-  if (fromEnv && fromEnv.length > 0) return fromEnv;
+// Where the hand-in lands. The grader provides a writable /output mount;
+// MAKEFUN_OUTPUT_DIR overrides it for local runs. The final fallback is a
+// folder inside the OS temp directory — writable even when the process
+// starts at "/" with a read-only working directory and no environment.
+function pickOutputDir(): string {
+  const requested = process.env.MAKEFUN_OUTPUT_DIR;
+  if (requested && requested.trim().length > 0) return requested;
   if (existsSync("/output")) return "/output";
-  return join(tmpdir(), "kopi-kart-grand-prix-output");
+  return join(tmpdir(), "kopi-kart-grand-prix-handin");
 }
 
-function copyTree(from: string, to: string): void {
-  mkdirSync(to, { recursive: true });
-  cpSync(from, to, { recursive: true, dereference: false });
+function stageTree(sourceName: string, outDir: string): void {
+  const destination = join(outDir, sourceName);
+  mkdirSync(destination, { recursive: true });
+  cpSync(join(repoRoot, sourceName), destination, {
+    recursive: true,
+    dereference: false,
+  });
 }
 
-function main(): void {
-  const out = outputDir();
-  mkdirSync(out, { recursive: true });
+function run(): void {
+  const outDir = pickOutputDir();
+  mkdirSync(outDir, { recursive: true });
 
-  copyTree(join(here, "game"), join(out, "game"));
-  copyTree(join(here, "screenshots"), join(out, "screenshots"));
+  stageTree("game", outDir);
+  stageTree("screenshots", outDir);
 
-  const dossier = buildDossier(out, {
+  const dossier = buildDossier(outDir, {
     text_max_bytes: 163840,
     screenshots: { max: 4, max_bytes: 256 * 1024 },
     game_max_files: 993,
     game_max_bytes: 48 * 1024 * 1024,
     game_path_max_bytes: 1000,
   });
-  writeFileSync(join(out, "dossier.json"), dossier);
-  console.log(`kopi-kart-grand-prix: wrote game, screenshots and dossier.json (${dossier.length} bytes) to ${out}`);
+  writeFileSync(join(outDir, "dossier.json"), dossier);
+  console.log(
+    `kopi-kart-grand-prix: staged game + screenshots, dossier.json is ${dossier.length} bytes, in ${outDir}`,
+  );
 }
 
-main();
+run();
